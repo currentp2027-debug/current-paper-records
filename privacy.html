@@ -36,7 +36,7 @@
       <ul>
         <li>This app runs purely in your web browser and communicates directly with Google Drive and Google Sheets.</li>
         <li>We do not operate a separate database or server, and we never receive or store a copy of your records.</li>
-        <li>Your Google sign-in token is kept only in browser memory while you are signed in (not stored in cookies or <code>localStorage</code>).</li>
+        <li>Your Google sign-in token is kept in your browser's local storage so you stay signed in across page reloads until you click <strong>Sign Out</strong>. If the optional auth backend is enabled, a Google refresh token is stored in an encrypted <code>HttpOnly</code> cookie so your session renews automatically until you click <strong>Sign Out</strong>, and is cleared and revoked immediately when you sign out.</li>
       </ul>
 
       <h3>2. What Access This App Asks For</h3>
