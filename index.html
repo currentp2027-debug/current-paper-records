@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Current Paper Record</title>
+  <link rel="stylesheet" href="styles.css" />
+  <!-- Google Identity Services -->
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <!-- SheetJS for .xlsx Excel export -->
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+</head>
+<body>
+  <header class="app-header">
+    <div class="container header-inner">
+      <div class="brand">
+        <div class="brand-badge" aria-hidden="true">CPR</div>
+        <div>
+          <h1>Current Paper Record</h1>
+          <p class="subtitle">Case Register &amp; Status Tracker</p>
+        </div>
+      </div>
+      <div class="header-actions">
+        <div id="user-controls" class="user-controls hidden">
+          <span id="sheet-badge" class="connection-badge live">Current Paper Records</span>
+          <span id="user-badge" class="user-badge"></span>
+          <button id="refresh-btn" type="button" class="btn btn-secondary btn-sm">Refresh</button>
+          <button id="logout-btn" type="button" class="btn btn-secondary btn-sm">Sign Out</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Login View -->
+  <section id="login-view" class="container login-wrapper">
+    <div class="card login-card">
+      <h2>Current Paper Record</h2>
+      <p class="hint">
+        Sign in or sign up with your existing Google account to create or open your <strong>Current Paper Records</strong> spreadsheet in that account's Google Drive.
+      </p>
+
+      <div id="login-error" class="alert alert-error hidden"></div>
+
+      <div class="login-actions">
+        <button id="google-signin-btn" type="button" class="btn btn-google btn-full">
+          Sign in / Sign up with Google
+        </button>
+      </div>
+      <p class="login-privacy-note">
+        Records are saved in your own Google Drive. <a href="privacy.html">Privacy Policy</a>
+      </p>
+    </div>
+  </section>
+
+  <!-- Shared datalist for Register Type suggestions -->
+  <datalist id="register-type-options">
+    <option value="IG"></option>
+    <option value="DIG"></option>
+  </datalist>
+
+  <!-- Main App View (shown after Google Sign-In) -->
+  <main id="app-view" class="container main-content hidden">
+    <!-- Global Alert / Success / Error Banner -->
+    <div id="global-alert" class="alert hidden" role="status" aria-live="polite"></div>
+
+    <!-- Search by Reference Type / Number -->
+    <section class="card search-card" aria-labelledby="search-heading">
+      <div class="card-header">
+        <h2 id="search-heading">Search by Reference Type / Number</h2>
+        <span class="hint">Search by Reference Type, Reference Number, or both</span>
+      </div>
+      <form id="search-form" class="search-form" novalidate>
+        <input
+          id="search-register-type"
+          type="text"
+          list="register-type-options"
+          placeholder="Reference Type"
+          autocomplete="off"
+          aria-label="Reference Type"
+        />
+        <input
+          id="search-register-number"
+          type="text"
+          placeholder="Reference Number"
+          autocomplete="off"
+          aria-label="Reference Number"
+        />
+        <button type="submit" class="btn btn-primary">Search</button>
+        <button id="clear-search-btn" type="button" class="btn btn-secondary hidden">Clear</button>
+      </form>
+      <div id="search-results-container" class="search-results hidden"></div>
+    </section>
+
+    <!-- Add New Case Form -->
+    <section id="add-case-section" class="card" aria-labelledby="add-case-heading">
+      <div class="card-header">
+        <h2 id="add-case-heading">Add New Case</h2>
+        <button id="toggle-add-form-btn" type="button" class="btn btn-secondary btn-sm" aria-expanded="true">
+          Hide Form
+        </button>
+      </div>
+      <form id="add-case-form" class="case-form" novalidate>
+        <div class="form-grid">
+          <div class="form-group">
+            <label for="add-register-type">Reference Type</label>
+            <input id="add-register-type" name="register_type" type="text" list="register-type-options" placeholder="IG, DIG, or other type" />
+          </div>
+
+          <div class="form-group">
+            <label for="add-register-number">Reference Number <span class="req">*</span></label>
+            <input id="add-register-number" name="register_number" type="text" required />
+            <span class="field-error" data-error-for="add-register-number"></span>
+          </div>
+
+          <div class="form-group">
+            <label for="add-case-date">Date <span class="req">*</span></label>
+            <input id="add-case-date" name="case_date" type="date" required />
+            <span class="field-error" data-error-for="add-case-date"></span>
+          </div>
+
+          <div class="form-group">
+            <label for="add-police-station">Police Station</label>
+            <input id="add-police-station" name="police_station" type="text" />
+          </div>
+
+          <div class="form-group">
+            <label for="add-opponent">Opponent</label>
+            <input id="add-opponent" name="opponent" type="text" placeholder="Opponent name(s)" />
+          </div>
+
+          <div class="form-group">
+            <label for="add-case-status">Case Status</label>
+            <select id="add-case-status" name="case_status">
+              <option value="Pending" selected>Pending</option>
+              <option value="Closed">Closed</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label for="add-closed-date">Closed Date</label>
+            <input id="add-closed-date" name="closed_date" type="date" />
+            <span class="field-error" data-error-for="add-closed-date"></span>
+          </div>
+
+          <div class="form-group form-group-full">
+            <label for="add-complainant">Complainant and Address <span class="req">*</span></label>
+            <textarea id="add-complainant" name="complainant_and_address" rows="2" required placeholder="Full name and address of complainant"></textarea>
+            <span class="field-error" data-error-for="add-complainant"></span>
+          </div>
+
+          <div class="form-group form-group-full">
+            <label for="add-gist">Gist of Case (in Tamil)</label>
+            <textarea id="add-gist" name="gist_of_case" rows="3" lang="ta" placeholder="வழக்கின் சுருக்கம் (தமிழில்)"></textarea>
+          </div>
+        </div>
+
+        <div class="form-actions">
+          <button id="add-submit-btn" type="submit" class="btn btn-primary">Save Case</button>
+          <button id="add-reset-btn" type="reset" class="btn btn-secondary">Reset</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- Cases Table & Filters -->
+    <section class="card" aria-labelledby="cases-heading">
+      <div class="card-header table-header-bar">
+        <div>
+          <h2 id="cases-heading">All Case Records</h2>
+          <p id="records-summary" class="hint">Showing 0 records</p>
+        </div>
+        <div class="export-actions">
+          <button id="export-filtered-btn" type="button" class="btn btn-secondary btn-sm">Export Filtered (.xlsx)</button>
+          <button id="export-all-btn" type="button" class="btn btn-primary btn-sm">Export All (.xlsx)</button>
+        </div>
+      </div>
+
+      <!-- Filter Bar -->
+      <div class="filter-bar">
+        <div class="filter-group">
+          <label for="filter-station">Police Station</label>
+          <select id="filter-station">
+            <option value="">All Stations</option>
+          </select>
+        </div>
+
+        <div class="filter-group">
+          <label for="filter-status">Case Status</label>
+          <select id="filter-status">
+            <option value="">All Statuses</option>
+            <option value="Pending">Pending</option>
+            <option value="Closed">Closed</option>
+          </select>
+        </div>
+
+        <div class="filter-group">
+          <label for="filter-date-field">Date Filter</label>
+          <select id="filter-date-field">
+            <option value="case_date" selected>Case Date</option>
+            <option value="closed_date">Closed Date</option>
+          </select>
+        </div>
+
+        <div class="filter-group">
+          <label for="filter-from-date">From Date</label>
+          <input id="filter-from-date" type="date" />
+        </div>
+
+        <div class="filter-group">
+          <label for="filter-to-date">To Date</label>
+          <input id="filter-to-date" type="date" />
+        </div>
+
+        <div class="filter-group">
+          <label for="page-size-select">Rows per page</label>
+          <select id="page-size-select">
+            <option value="5">5</option>
+            <option value="10" selected>10</option>
+            <option value="25">25</option>
+            <option value="50">50</option>
+          </select>
+        </div>
+
+        <div class="filter-group filter-reset-wrap">
+          <button id="reset-filters-btn" type="button" class="btn btn-secondary btn-sm">Reset Filters</button>
+        </div>
+      </div>
+
+      <!-- Desktop Table -->
+      <div class="table-responsive">
+        <table class="cases-table" aria-label="Case Records">
+          <thead>
+            <tr>
+              <th>SDO</th>
+              <th>Reference Type</th>
+              <th>Reference Number</th>
+              <th>Date</th>
+              <th>Closed Date</th>
+              <th>Police Station</th>
+              <th>Complainant and Address</th>
+              <th>Opponent</th>
+              <th>Gist of Case (in Tamil)</th>
+              <th>Status</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="cases-tbody"></tbody>
+        </table>
+      </div>
+
+      <!-- Mobile Card List -->
+      <div id="cases-mobile-list" class="mobile-cards" aria-label="Case Records Mobile View"></div>
+
+      <!-- Empty State -->
+      <div id="empty-state" class="empty-state hidden">
+        No case records match the current filters.
+      </div>
+
+      <!-- Pagination -->
+      <div id="pagination-bar" class="pagination-bar">
+        <button id="prev-page-btn" type="button" class="btn btn-secondary btn-sm">Previous</button>
+        <span id="page-info" class="page-info">Page 1 of 1</span>
+        <button id="next-page-btn" type="button" class="btn btn-secondary btn-sm">Next</button>
+      </div>
+    </section>
+  </main>
+
+  <!-- Edit Case Modal -->
+  <div id="edit-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="edit-modal-title">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 id="edit-modal-title">Edit Case Record</h3>
+        <button id="close-edit-modal" type="button" class="icon-btn" aria-label="Close modal">&times;</button>
+      </div>
+      <form id="edit-case-form" class="case-form" novalidate>
+        <input id="edit-sdo" type="hidden" />
+        <div class="form-grid">
+          <div class="form-group">
+            <label for="edit-sdo-display">SDO</label>
+            <input id="edit-sdo-display" type="text" disabled />
+          </div>
+
+          <div class="form-group">
+            <label for="edit-register-type">Reference Type</label>
+            <input id="edit-register-type" type="text" list="register-type-options" placeholder="IG, DIG, or other type" />
+          </div>
+
+          <div class="form-group">
+            <label for="edit-register-number">Reference Number <span class="req">*</span></label>
+            <input id="edit-register-number" type="text" required />
+            <span class="field-error" data-error-for="edit-register-number"></span>
+          </div>
+
+          <div class="form-group">
+            <label for="edit-case-date">Date <span class="req">*</span></label>
+            <input id="edit-case-date" type="date" required />
+            <span class="field-error" data-error-for="edit-case-date"></span>
+          </div>
+
+          <div class="form-group">
+            <label for="edit-police-station">Police Station</label>
+            <input id="edit-police-station" type="text" />
+          </div>
+
+          <div class="form-group">
+            <label for="edit-opponent">Opponent</label>
+            <input id="edit-opponent" type="text" />
+          </div>
+
+          <div class="form-group">
+            <label for="edit-case-status">Case Status</label>
+            <select id="edit-case-status">
+              <option value="Pending">Pending</option>
+              <option value="Closed">Closed</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label for="edit-closed-date">Closed Date</label>
+            <input id="edit-closed-date" type="date" />
+            <span class="field-error" data-error-for="edit-closed-date"></span>
+          </div>
+
+          <div class="form-group form-group-full">
+            <label for="edit-complainant">Complainant and Address <span class="req">*</span></label>
+            <textarea id="edit-complainant" rows="2" required></textarea>
+            <span class="field-error" data-error-for="edit-complainant"></span>
+          </div>
+
+          <div class="form-group form-group-full">
+            <label for="edit-gist">Gist of Case (in Tamil)</label>
+            <textarea id="edit-gist" rows="3" lang="ta"></textarea>
+          </div>
+        </div>
+
+        <div id="edit-form-error" class="alert alert-error hidden"></div>
+
+        <div class="form-actions">
+          <button id="edit-submit-btn" type="submit" class="btn btn-primary">Save Changes</button>
+          <button id="cancel-edit-btn" type="button" class="btn btn-secondary">Cancel</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- History Modal -->
+  <div id="history-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="history-modal-title">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <h3 id="history-modal-title">Change History</h3>
+        <button id="close-history-modal" type="button" class="icon-btn" aria-label="Close modal">&times;</button>
+      </div>
+      <div id="history-modal-body" class="history-body"></div>
+      <div class="form-actions">
+        <button id="close-history-footer-btn" type="button" class="btn btn-secondary">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <footer class="app-footer">
+    <div class="container footer-inner">
+      <a href="privacy.html">Privacy Policy</a>
+    </div>
+  </footer>
+
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Privacy Policy — Current Paper Record</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="app-header">
+    <div class="container header-inner">
+      <div class="brand">
+        <div class="brand-badge" aria-hidden="true">CPR</div>
+        <div>
+          <h1>Current Paper Record</h1>
+          <p class="subtitle">Privacy Policy</p>
+        </div>
+      </div>
+      <div class="header-actions">
+        <a href="index.html" class="btn btn-secondary btn-sm">Back to App</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="container main-content">
+    <article class="card privacy-card">
+      <h2>Privacy Policy</h2>
+      <p class="hint">Plain-language summary of how this app handles your data.</p>
+
+      <h3>1. Where Your Records Are Saved</h3>
+      <p>
+        All case records and change history are saved directly in a Google Sheet named
+        <strong>Current Paper Records</strong> inside <strong>your own Google Drive</strong>
+        (in two tabs: <code>Cases</code> and <code>History</code>).
+      </p>
+      <ul>
+        <li>This app runs purely in your web browser and communicates directly with Google Drive and Google Sheets.</li>
+        <li>We do not operate a separate database or server, and we never receive or store a copy of your records.</li>
+        <li>Your Google sign-in token is kept only in browser memory while you are signed in (not stored in cookies or <code>localStorage</code>).</li>
+      </ul>
+
+      <h3>2. What Access This App Asks For</h3>
+      <p>
+        When you click <strong>Sign in with Google</strong>, the app asks for only one permission:
+        <code>https://www.googleapis.com/auth/drive.file</code>
+        (access only to files created or opened by this app).
+      </p>
+      <p>Specifically, the app uses that permission to:</p>
+      <ul>
+        <li>Find or create the <strong>Current Paper Records</strong> spreadsheet in your Google Drive.</li>
+        <li>Read, add, and update rows in the <code>Cases</code> and <code>History</code> tabs of that spreadsheet.</li>
+        <li>Read your Google display name or email from Google Drive so it can show who is signed in and record who made each change in <code>History</code>.</li>
+      </ul>
+      <p>
+        The app does <strong>not</strong> ask for access to your other Google Drive files, Gmail, Contacts, or Calendar, and it does not delete case records from your spreadsheet.
+      </p>
+
+      <h3>3. How to Remove Access</h3>
+      <p>You can stop the app from accessing your Google account at any time:</p>
+      <ol>
+        <li>
+          <strong>Sign out of the current session:</strong> Click <strong>Sign Out</strong> in the top-right corner of the app. This immediately revokes the active session token.
+        </li>
+        <li>
+          <strong>Remove access from your Google Account:</strong>
+          Open <a href="https://myaccount.google.com/connections" target="_blank" rel="noopener noreferrer">Google Account → Third-party apps &amp; services</a>,
+          select this app, and click <strong>Delete all connections</strong> / <strong>Remove access</strong>.
+        </li>
+      </ol>
+      <p class="hint">
+        Removing access does not delete your <strong>Current Paper Records</strong> spreadsheet—your data stays safely in your own Google Drive.
+      </p>
+    </article>
+  </main>
+
+  <footer class="app-footer">
+    <div class="container footer-inner">
+      <a href="index.html">Back to Current Paper Record</a>
+    </div>
+  </footer>
+</body>
+</html>
