@@ -17,7 +17,7 @@
         <div class="brand-badge" aria-hidden="true">CPR</div>
         <div>
           <h1>Current Paper Record</h1>
-          <p class="subtitle">Paper records &amp; Status Tracker</p>
+          <p class="subtitle">Case Register &amp; Status Tracker</p>
         </div>
       </div>
       <div class="header-actions">
@@ -52,7 +52,7 @@
     </div>
   </section>
 
-  <!-- Shared datalist for Register Type suggestions -->
+  <!-- Shared datalist for Reference Type suggestions -->
   <datalist id="register-type-options">
     <option value="IG"></option>
     <option value="DIG"></option>
@@ -62,34 +62,6 @@
   <main id="app-view" class="container main-content hidden">
     <!-- Global Alert / Success / Error Banner -->
     <div id="global-alert" class="alert hidden" role="status" aria-live="polite"></div>
-
-    <!-- Search by Reference Type / Number -->
-    <section class="card search-card" aria-labelledby="search-heading">
-      <div class="card-header">
-        <h2 id="search-heading">Search by Reference Type / Number</h2>
-        <span class="hint">Search by Reference Type, Reference Number, or both</span>
-      </div>
-      <form id="search-form" class="search-form" novalidate>
-        <input
-          id="search-register-type"
-          type="text"
-          list="register-type-options"
-          placeholder="Reference Type"
-          autocomplete="off"
-          aria-label="Reference Type"
-        />
-        <input
-          id="search-register-number"
-          type="text"
-          placeholder="Reference Number"
-          autocomplete="off"
-          aria-label="Reference Number"
-        />
-        <button type="submit" class="btn btn-primary">Search</button>
-        <button id="clear-search-btn" type="button" class="btn btn-secondary hidden">Clear</button>
-      </form>
-      <div id="search-results-container" class="search-results hidden"></div>
-    </section>
 
     <!-- Add New Case Form -->
     <section id="add-case-section" class="card" aria-labelledby="add-case-heading">
@@ -103,7 +75,7 @@
         <div class="form-grid">
           <div class="form-group">
             <label for="add-register-type">Reference Type</label>
-            <input id="add-register-type" name="register_type" type="text" list="register-type-options" />
+            <input id="add-register-type" name="register_type" type="text" list="register-type-options" placeholder="IG, DIG, or other type" />
           </div>
 
           <div class="form-group">
@@ -142,10 +114,15 @@
             <span class="field-error" data-error-for="add-closed-date"></span>
           </div>
 
-          <div class="form-group form-group-full">
-            <label for="add-complainant">Complainant and Address <span class="req">*</span></label>
-            <textarea id="add-complainant" name="complainant_and_address" rows="2" required placeholder="Full name and address of complainant"></textarea>
+          <div class="form-group">
+            <label for="add-complainant">Complainant <span class="req">*</span></label>
+            <input id="add-complainant" name="complainant" type="text" required placeholder="Full name of complainant" />
             <span class="field-error" data-error-for="add-complainant"></span>
+          </div>
+
+          <div class="form-group form-group-full">
+            <label for="add-address">Address</label>
+            <textarea id="add-address" name="address" rows="2" placeholder="Address of complainant"></textarea>
           </div>
 
           <div class="form-group form-group-full">
@@ -177,6 +154,26 @@
       <!-- Filter Bar -->
       <div class="filter-bar">
         <div class="filter-group">
+          <label for="filter-reference-type">Reference Type</label>
+          <input id="filter-reference-type" type="text" list="register-type-options" placeholder="Reference Type" autocomplete="off" />
+        </div>
+
+        <div class="filter-group">
+          <label for="filter-reference-number">Reference Number</label>
+          <input id="filter-reference-number" type="text" placeholder="Reference Number" autocomplete="off" />
+        </div>
+
+        <div class="filter-group">
+          <label for="filter-complainant">Complainant</label>
+          <input id="filter-complainant" type="text" placeholder="Search complainant" autocomplete="off" />
+        </div>
+
+        <div class="filter-group">
+          <label for="filter-case-details">Case Details (in Tamil)</label>
+          <input id="filter-case-details" type="text" lang="ta" placeholder="வழக்கு விவரம் தேடுக" autocomplete="off" />
+        </div>
+
+        <div class="filter-group">
           <label for="filter-station">Police Station</label>
           <select id="filter-station">
             <option value="">All Stations</option>
@@ -189,14 +186,6 @@
             <option value="">All Statuses</option>
             <option value="Pending">Pending</option>
             <option value="Closed">Closed</option>
-          </select>
-        </div>
-
-        <div class="filter-group">
-          <label for="filter-date-field">Date Filter</label>
-          <select id="filter-date-field">
-            <option value="case_date" selected>Case Date</option>
-            <option value="closed_date">Closed Date</option>
           </select>
         </div>
 
@@ -236,7 +225,8 @@
               <th>Date</th>
               <th>Closed Date</th>
               <th>Police Station</th>
-              <th>Complainant and Address</th>
+              <th>Complainant</th>
+              <th>Address</th>
               <th>Opponent</th>
               <th>Gist of Case (in Tamil)</th>
               <th>Status</th>
@@ -320,10 +310,15 @@
             <span class="field-error" data-error-for="edit-closed-date"></span>
           </div>
 
-          <div class="form-group form-group-full">
-            <label for="edit-complainant">Complainant and Address <span class="req">*</span></label>
-            <textarea id="edit-complainant" rows="2" required></textarea>
+          <div class="form-group">
+            <label for="edit-complainant">Complainant <span class="req">*</span></label>
+            <input id="edit-complainant" type="text" required />
             <span class="field-error" data-error-for="edit-complainant"></span>
+          </div>
+
+          <div class="form-group form-group-full">
+            <label for="edit-address">Address</label>
+            <textarea id="edit-address" rows="2"></textarea>
           </div>
 
           <div class="form-group form-group-full">
