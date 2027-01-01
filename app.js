@@ -11,12 +11,16 @@
   const CASES_SHEET = "Cases";
   const HISTORY_SHEET = "History";
 
-  // Cases sheet column order: SDO (A), Reference Type (B), Reference Number (C), followed by others.
+  // Cases sheet column order:
+  // SDO (A), Reference Type (B), Reference Number (C), Complainant (D), Address (E),
+  // Date (F), Opponent (G), Gist of Case (in Tamil) (H), Police Station (I),
+  // Case Status (J), Created At (K), Updated At (L), Closed Date (M).
   const CASE_HEADERS = [
     "SDO",
     "Reference Type",
     "Reference Number",
-    "Complainant and Address",
+    "Complainant",
+    "Address",
     "Date",
     "Opponent",
     "Gist of Case (in Tamil)",
@@ -49,13 +53,14 @@
     filteredCases: [],
     currentPage: 1,
     pageSize: 10,
+    refTypeFilter: "",
+    refNumberFilter: "",
+    complainantFilter: "",
+    caseDetailsFilter: "",
     stationFilter: "",
     statusFilter: "",
-    dateFieldFilter: "case_date",
     fromDateFilter: "",
-    toDateFilter: "",
-    lastSearchType: "",
-    lastSearchNumber: ""
+    toDateFilter: ""
   };
 
   // DOM Elements
@@ -71,19 +76,16 @@
   const appView = document.getElementById("app-view");
   const globalAlert = document.getElementById("global-alert");
 
-  const searchForm = document.getElementById("search-form");
-  const searchTypeInput = document.getElementById("search-register-type");
-  const searchNumberInput = document.getElementById("search-register-number");
-  const clearSearchBtn = document.getElementById("clear-search-btn");
-  const searchResultsContainer = document.getElementById("search-results-container");
-
   const toggleAddFormBtn = document.getElementById("toggle-add-form-btn");
   const addCaseForm = document.getElementById("add-case-form");
   const addSubmitBtn = document.getElementById("add-submit-btn");
 
+  const filterRefType = document.getElementById("filter-reference-type");
+  const filterRefNumber = document.getElementById("filter-reference-number");
+  const filterComplainant = document.getElementById("filter-complainant");
+  const filterCaseDetails = document.getElementById("filter-case-details");
   const filterStation = document.getElementById("filter-station");
   const filterStatus = document.getElementById("filter-status");
-  const filterDateField = document.getElementById("filter-date-field");
   const filterFromDate = document.getElementById("filter-from-date");
   const filterToDate = document.getElementById("filter-to-date");
   const pageSizeSelect = document.getElementById("page-size-select");
@@ -116,7 +118,15 @@
   // ---------- Helpers ----------
 
   function norm(val) {
-    return String(val == null ? "" : val).trim().toLowerCase();
+    return String(val == null ? "" : val).normalize("NFC").trim().toLowerCase();
+  }
+
+  function splitComplainantAndAddress(combined) {
+    const s = String(combined || "").trim();
+    if (!s) return ["", ""];
+    const idx = s.indexOf(",");
+    if (idx === -1) return [s, ""];
+    return [s.slice(0, idx).trim(), s.slice(idx + 1).trim()];
   }
 
   function formatDisplayDate(val) {
@@ -220,8 +230,8 @@
       setFieldError(`${prefix}-case-date`, "Date is required.");
       valid = false;
     }
-    if (!fields.complainant_and_address) {
-      setFieldError(`${prefix}-complainant`, "Complainant and Address is required.");
+    if (!fields.complainant) {
+      setFieldError(`${prefix}-complainant`, "Complainant is required.");
       valid = false;
     }
     if (fields.case_status === "Closed" && !fields.closed_date) {
@@ -234,448 +244,7 @@
     return valid;
   }
 
-  // ---------- Google API Helpers ----------
-
-  async function googleFetch(url, options, allowRetry = true) {
-    if (!state.accessToken) {
-      throw new Error("Not signed in. Please sign in with Google.");
-    }
-    const headers = Object.assign(
-      { Authorization: `Bearer ${state.accessToken}` },
-      (options && options.headers) || {}
-    );
-    const res = await fetch(url, Object.assign({}, options, { headers }));
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      if (res.status === 401) {
-        if (allowRetry && AUTH_BACKEND_URL && (await refreshAccessTokenFromBackend())) {
-          return googleFetch(url, options, false);
-        }
-        signOut();
-        throw new Error("Google session expired. Please sign in again.");
-      }
-      const msg = (data && data.error && data.error.message) || `Google API error (HTTP ${res.status})`;
-      throw new Error(msg);
-    }
-    return data;
-  }
-
-  async function loadUserLabel() {
-    try {
-      const about = await googleFetch(
-        "https://www.googleapis.com/drive/v3/about?fields=user(displayName,emailAddress)"
-      );
-      if (about && about.user) {
-        state.userLabel = about.user.displayName || about.user.emailAddress || "Google User";
-      }
-    } catch (_) {
-      state.userLabel = "Google User";
-    }
-  }
-
-  async function findOrCreateSpreadsheet() {
-    const query = `name='${SPREADSHEET_NAME}' and mimeType='application/vnd.google-apps.spreadsheet' and trashed=false`;
-    const searchUrl =
-      `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(query)}` +
-      `&fields=files(id,name)&orderBy=createdTime`;
-
-    const listData = await googleFetch(searchUrl);
-    if (listData.files && listData.files.length > 0) {
-      state.spreadsheetId = listData.files[0].id;
-      await ensureTabsAndHeaders();
-      return state.spreadsheetId;
-    }
-
-    const created = await googleFetch("https://sheets.googleapis.com/v4/spreadsheets", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        properties: { title: SPREADSHEET_NAME },
-        sheets: [
-          { properties: { title: CASES_SHEET, gridProperties: { frozenRowCount: 1 } } },
-          { properties: { title: HISTORY_SHEET, gridProperties: { frozenRowCount: 1 } } }
-        ]
-      })
-    });
-
-    state.spreadsheetId = created.spreadsheetId;
-    await writeHeaders();
-    return state.spreadsheetId;
-  }
-
-  async function writeHeaders() {
-    await googleFetch(
-      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(state.spreadsheetId)}/values:batchUpdate`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          valueInputOption: "RAW",
-          data: [
-            { range: `${CASES_SHEET}!A1:L1`, values: [CASE_HEADERS] },
-            { range: `${HISTORY_SHEET}!A1:I1`, values: [HISTORY_HEADERS] }
-          ]
-        })
-      }
-    );
-  }
-
-  async function ensureTabsAndHeaders() {
-    const meta = await googleFetch(
-      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(state.spreadsheetId)}?fields=sheets.properties.title`
-    );
-    const titles = (meta.sheets || []).map((s) => s.properties && s.properties.title);
-    const requests = [];
-    if (!titles.includes(CASES_SHEET)) {
-      requests.push({ addSheet: { properties: { title: CASES_SHEET, gridProperties: { frozenRowCount: 1 } } } });
-    }
-    if (!titles.includes(HISTORY_SHEET)) {
-      requests.push({ addSheet: { properties: { title: HISTORY_SHEET, gridProperties: { frozenRowCount: 1 } } } });
-    }
-    if (requests.length > 0) {
-      await googleFetch(
-        `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(state.spreadsheetId)}:batchUpdate`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ requests })
-        }
-      );
-    }
-
-    const headerCheck = await googleFetch(
-      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(state.spreadsheetId)}/values/${encodeURIComponent(CASES_SHEET + "!A1:L1")}`
-    );
-    const row1 = (headerCheck.values && headerCheck.values[0]) || [];
-    if (row1.length === 0) {
-      await writeHeaders();
-      return;
-    }
-
-    // Auto-migrate existing rows if Reference Type is not yet in column B
-    if (row1[1] !== "Reference Type") {
-      const existingData = await googleFetch(
-        `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(state.spreadsheetId)}/values/${encodeURIComponent(CASES_SHEET + "!A2:L")}`
-      );
-      const oldRows = existingData.values || [];
-      const migratedRows = oldRows.map((r) => [
-        String(r[0] || ""),
-        String(r[10] || ""),
-        String(r[1] || ""),
-        String(r[2] || ""),
-        String(r[3] || ""),
-        String(r[4] || ""),
-        String(r[5] || ""),
-        String(r[6] || ""),
-        String(r[7] || "Pending"),
-        String(r[8] || ""),
-        String(r[9] || ""),
-        String(r[11] || "")
-      ]);
-      const batchData = [
-        { range: `${CASES_SHEET}!A1:L1`, values: [CASE_HEADERS] },
-        { range: `${HISTORY_SHEET}!A1:I1`, values: [HISTORY_HEADERS] }
-      ];
-      if (migratedRows.length > 0) {
-        batchData.push({
-          range: `${CASES_SHEET}!A2:L${migratedRows.length + 1}`,
-          values: migratedRows
-        });
-      }
-      await googleFetch(
-        `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(state.spreadsheetId)}/values:batchUpdate`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ valueInputOption: "RAW", data: batchData })
-        }
-      );
-    }
-  }
-
-  // ---------- Sheets Data Operations ----------
-
-  async function apiListCases() {
-    const data = await googleFetch(
-      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(state.spreadsheetId)}/values/${encodeURIComponent(CASES_SHEET + "!A2:L")}`
-    );
-    const rows = data.values || [];
-    return rows
-      .map((r, idx) => ({
-        rowNumber: idx + 2,
-        sdo: Number(r[0]),
-        register_type: String(r[1] || ""),
-        register_number: String(r[2] || ""),
-        complainant_and_address: String(r[3] || ""),
-        case_date: formatDisplayDate(r[4] || ""),
-        opponent: String(r[5] || ""),
-        gist_of_case: String(r[6] || ""),
-        police_station: String(r[7] || ""),
-        case_status: r[8] === "Closed" ? "Closed" : "Pending",
-        created_at: String(r[9] || ""),
-        updated_at: String(r[10] || ""),
-        closed_date: formatDisplayDate(r[11] || "")
-      }))
-      .filter((c) => !isNaN(c.sdo) && c.sdo > 0);
-  }
-
-  async function apiGetNextHistoryId() {
-    const data = await googleFetch(
-      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(state.spreadsheetId)}/values/${encodeURIComponent(HISTORY_SHEET + "!A2:A")}`
-    );
-    const rows = data.values || [];
-    return rows.length + 1;
-  }
-
-  async function apiAddCase(record) {
-    const latestCases = await apiListCases();
-    const dup = latestCases.find(
-      (c) =>
-        norm(c.register_type) === norm(record.register_type) &&
-        norm(c.register_number) === norm(record.register_number) &&
-        norm(c.police_station) === norm(record.police_station)
-    );
-    if (dup) {
-      throw new Error(
-        `Duplicate record: Reference Type "${record.register_type || "(None)"}", Reference Number "${record.register_number}" already exists for Police Station "${record.police_station || "(Unspecified)"}".`
-      );
-    }
-
-    const nextSdo = latestCases.reduce((max, c) => Math.max(max, Number(c.sdo) || 0), 0) + 1;
-    const formattedDate = formatDisplayDate(record.case_date);
-    const formattedClosedDate = formatDisplayDate(record.closed_date);
-    const ts = nowTimestamp();
-
-    const newRow = [
-      String(nextSdo),
-      record.register_type,
-      record.register_number,
-      record.complainant_and_address,
-      formattedDate,
-      record.opponent,
-      record.gist_of_case,
-      record.police_station,
-      record.case_status,
-      ts,
-      ts,
-      formattedClosedDate
-    ];
-
-    await googleFetch(
-      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(state.spreadsheetId)}/values/${encodeURIComponent(CASES_SHEET + "!A:L")}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ values: [newRow] })
-      }
-    );
-
-    const historyId = await apiGetNextHistoryId();
-    const initialChanges = {
-      reference_type: { old: null, new: record.register_type },
-      reference_number: { old: null, new: record.register_number },
-      complainant_and_address: { old: null, new: record.complainant_and_address },
-      case_date: { old: null, new: formattedDate },
-      closed_date: { old: null, new: formattedClosedDate },
-      opponent: { old: null, new: record.opponent },
-      gist_of_case: { old: null, new: record.gist_of_case },
-      police_station: { old: null, new: record.police_station },
-      case_status: { old: null, new: record.case_status }
-    };
-
-    await googleFetch(
-      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(state.spreadsheetId)}/values/${encodeURIComponent(HISTORY_SHEET + "!A:I")}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          values: [[
-            String(historyId),
-            String(nextSdo),
-            record.register_type,
-            record.register_number,
-            record.police_station,
-            "INSERT",
-            state.userLabel,
-            ts,
-            JSON.stringify(initialChanges)
-          ]]
-        })
-      }
-    );
-
-    return {
-      sdo: nextSdo,
-      register_type: record.register_type,
-      register_number: record.register_number,
-      complainant_and_address: record.complainant_and_address,
-      case_date: formattedDate,
-      closed_date: formattedClosedDate,
-      opponent: record.opponent,
-      gist_of_case: record.gist_of_case,
-      police_station: record.police_station,
-      case_status: record.case_status,
-      created_at: ts,
-      updated_at: ts
-    };
-  }
-
-  async function apiUpdateCase(record) {
-    const latestCases = await apiListCases();
-    const target = latestCases.find((c) => Number(c.sdo) === Number(record.sdo));
-    if (!target) {
-      throw new Error(`Case SDO ${record.sdo} not found.`);
-    }
-
-    const dup = latestCases.find(
-      (c) =>
-        Number(c.sdo) !== Number(record.sdo) &&
-        norm(c.register_type) === norm(record.register_type) &&
-        norm(c.register_number) === norm(record.register_number) &&
-        norm(c.police_station) === norm(record.police_station)
-    );
-    if (dup) {
-      throw new Error(
-        `Duplicate record: Reference Type "${record.register_type || "(None)"}", Reference Number "${record.register_number}" already exists for Police Station "${record.police_station || "(Unspecified)"}".`
-      );
-    }
-
-    const formattedDate = formatDisplayDate(record.case_date);
-    const formattedClosedDate = formatDisplayDate(record.closed_date);
-    const ts = nowTimestamp();
-
-    const updated = {
-      sdo: target.sdo,
-      register_type: record.register_type,
-      register_number: record.register_number,
-      complainant_and_address: record.complainant_and_address,
-      case_date: formattedDate,
-      closed_date: formattedClosedDate,
-      opponent: record.opponent,
-      gist_of_case: record.gist_of_case,
-      police_station: record.police_station,
-      case_status: record.case_status,
-      created_at: target.created_at || ts,
-      updated_at: ts
-    };
-
-    const diff = {};
-    [
-      ["register_type", "reference_type"],
-      ["register_number", "reference_number"],
-      ["complainant_and_address", "complainant_and_address"],
-      ["case_date", "case_date"],
-      ["closed_date", "closed_date"],
-      ["opponent", "opponent"],
-      ["gist_of_case", "gist_of_case"],
-      ["police_station", "police_station"],
-      ["case_status", "case_status"]
-    ].forEach(([k, label]) => {
-      if (String(target[k] || "") !== String(updated[k] || "")) {
-        diff[label] = { old: target[k] || "", new: updated[k] || "" };
-      }
-    });
-
-    const rowRange = `${CASES_SHEET}!A${target.rowNumber}:L${target.rowNumber}`;
-    await googleFetch(
-      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(state.spreadsheetId)}/values/${encodeURIComponent(rowRange)}?valueInputOption=RAW`,
-      {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          values: [[
-            String(updated.sdo),
-            updated.register_type,
-            updated.register_number,
-            updated.complainant_and_address,
-            updated.case_date,
-            updated.opponent,
-            updated.gist_of_case,
-            updated.police_station,
-            updated.case_status,
-            updated.created_at,
-            updated.updated_at,
-            updated.closed_date
-          ]]
-        })
-      }
-    );
-
-    if (Object.keys(diff).length > 0) {
-      const historyId = await apiGetNextHistoryId();
-      await googleFetch(
-        `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(state.spreadsheetId)}/values/${encodeURIComponent(HISTORY_SHEET + "!A:I")}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            values: [[
-              String(historyId),
-              String(updated.sdo),
-              updated.register_type,
-              updated.register_number,
-              updated.police_station,
-              "UPDATE",
-              state.userLabel,
-              ts,
-              JSON.stringify(diff)
-            ]]
-          })
-        }
-      );
-    }
-
-    return updated;
-  }
-
-  async function apiGetHistory(sdo) {
-    const data = await googleFetch(
-      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(state.spreadsheetId)}/values/${encodeURIComponent(HISTORY_SHEET + "!A2:I")}`
-    );
-    const rows = data.values || [];
-    const entries = [];
-    for (let i = 0; i < rows.length; i++) {
-      const r = rows[i];
-      if (String(r[1] || "").trim() !== String(sdo).trim()) continue;
-      // Support both new History layout (Changes at col I [8]) and legacy layout (Changes at col H [7])
-      const isNewLayout = String(r[8] || "").trim().startsWith("{");
-      const rawChanges = isNewLayout ? r[8] : r[7];
-      let parsedChanges = {};
-      try {
-        parsedChanges = JSON.parse(rawChanges || "{}");
-      } catch (_) {
-        parsedChanges = { note: String(rawChanges || "") };
-      }
-      entries.push({
-        history_id: Number(r[0]),
-        sdo: Number(r[1]),
-        register_type: isNewLayout ? String(r[2] || "") : String(r[8] || ""),
-        register_number: isNewLayout ? String(r[3] || "") : String(r[2] || ""),
-        police_station: isNewLayout ? String(r[4] || "") : String(r[3] || ""),
-        action: isNewLayout ? String(r[5] || "") : String(r[4] || ""),
-        changed_by: isNewLayout ? String(r[6] || "") : String(r[5] || ""),
-        changed_at: isNewLayout ? String(r[7] || "") : String(r[6] || ""),
-        changes: parsedChanges
-      });
-    }
-    return entries.reverse();
-  }
-
-  // ---------- View State ----------
-
-  function showLoginView() {
-    loginView.classList.remove("hidden");
-    appView.classList.add("hidden");
-    userControls.classList.add("hidden");
-    loginError.classList.add("hidden");
-  }
-
-  function showAppView() {
-    loginView.classList.add("hidden");
-    appView.classList.remove("hidden");
-    userControls.classList.remove("hidden");
-    userBadge.textContent = state.userLabel;
-  }
+  // ---------- Session & Google API Helpers ----------
 
   function saveSession(expiresInSec) {
     try {
@@ -758,6 +327,480 @@
     showLoginView();
   }
 
+  async function googleFetch(url, options, allowRetry = true) {
+    if (!state.accessToken) {
+      throw new Error("Not signed in. Please sign in with Google.");
+    }
+    const headers = Object.assign(
+      { Authorization: `Bearer ${state.accessToken}` },
+      (options && options.headers) || {}
+    );
+    const res = await fetch(url, Object.assign({}, options, { headers }));
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      if (res.status === 401) {
+        if (allowRetry && AUTH_BACKEND_URL && (await refreshAccessTokenFromBackend())) {
+          return googleFetch(url, options, false);
+        }
+        signOut();
+        throw new Error("Google session expired. Please sign in again.");
+      }
+      const msg = (data && data.error && data.error.message) || `Google API error (HTTP ${res.status})`;
+      throw new Error(msg);
+    }
+    return data;
+  }
+
+  async function loadUserLabel() {
+    try {
+      const about = await googleFetch(
+        "https://www.googleapis.com/drive/v3/about?fields=user(displayName,emailAddress)"
+      );
+      if (about && about.user) {
+        state.userLabel = about.user.displayName || about.user.emailAddress || "Google User";
+      }
+    } catch (_) {
+      state.userLabel = "Google User";
+    }
+  }
+
+  async function findOrCreateSpreadsheet() {
+    const query = `name='${SPREADSHEET_NAME}' and mimeType='application/vnd.google-apps.spreadsheet' and trashed=false`;
+    const searchUrl =
+      `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(query)}` +
+      `&fields=files(id,name)&orderBy=createdTime`;
+
+    const listData = await googleFetch(searchUrl);
+    if (listData.files && listData.files.length > 0) {
+      state.spreadsheetId = listData.files[0].id;
+      await ensureTabsAndHeaders();
+      return state.spreadsheetId;
+    }
+
+    const created = await googleFetch("https://sheets.googleapis.com/v4/spreadsheets", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        properties: { title: SPREADSHEET_NAME },
+        sheets: [
+          { properties: { title: CASES_SHEET, gridProperties: { frozenRowCount: 1 } } },
+          { properties: { title: HISTORY_SHEET, gridProperties: { frozenRowCount: 1 } } }
+        ]
+      })
+    });
+
+    state.spreadsheetId = created.spreadsheetId;
+    await writeHeaders();
+    return state.spreadsheetId;
+  }
+
+  async function writeHeaders() {
+    await googleFetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(state.spreadsheetId)}/values:batchUpdate`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          valueInputOption: "RAW",
+          data: [
+            { range: `${CASES_SHEET}!A1:M1`, values: [CASE_HEADERS] },
+            { range: `${HISTORY_SHEET}!A1:I1`, values: [HISTORY_HEADERS] }
+          ]
+        })
+      }
+    );
+  }
+
+  async function ensureTabsAndHeaders() {
+    const meta = await googleFetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(state.spreadsheetId)}?fields=sheets.properties.title`
+    );
+    const titles = (meta.sheets || []).map((s) => s.properties && s.properties.title);
+    const requests = [];
+    if (!titles.includes(CASES_SHEET)) {
+      requests.push({ addSheet: { properties: { title: CASES_SHEET, gridProperties: { frozenRowCount: 1 } } } });
+    }
+    if (!titles.includes(HISTORY_SHEET)) {
+      requests.push({ addSheet: { properties: { title: HISTORY_SHEET, gridProperties: { frozenRowCount: 1 } } } });
+    }
+    if (requests.length > 0) {
+      await googleFetch(
+        `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(state.spreadsheetId)}:batchUpdate`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ requests })
+        }
+      );
+    }
+
+    const headerCheck = await googleFetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(state.spreadsheetId)}/values/${encodeURIComponent(CASES_SHEET + "!A1:M1")}`
+    );
+    const row1 = (headerCheck.values && headerCheck.values[0]) || [];
+    if (row1.length === 0) {
+      await writeHeaders();
+      return;
+    }
+
+    // Auto-migrate existing rows to 13-column layout with Complainant (D) and Address (E) adjacent
+    if (row1.length < CASE_HEADERS.length || row1[3] !== "Complainant" || row1[4] !== "Address") {
+      const existingData = await googleFetch(
+        `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(state.spreadsheetId)}/values/${encodeURIComponent(CASES_SHEET + "!A2:M")}`
+      );
+      const oldRows = existingData.values || [];
+      const hadRefTypeAtB = row1[1] === "Reference Type";
+
+      const migratedRows = oldRows.map((r) => {
+        if (hadRefTypeAtB) {
+          // Previous 12-col layout: [SDO, RefType, RefNum, CompAndAddr, Date, Opp, Gist, Station, Status, Created, Updated, ClosedDate]
+          const [comp, addr] = splitComplainantAndAddress(r[3]);
+          return [
+            String(r[0] || ""),
+            String(r[1] || ""),
+            String(r[2] || ""),
+            comp,
+            addr,
+            String(r[4] || ""),
+            String(r[5] || ""),
+            String(r[6] || ""),
+            String(r[7] || ""),
+            String(r[8] || "Pending"),
+            String(r[9] || ""),
+            String(r[10] || ""),
+            String(r[11] || "")
+          ];
+        }
+        // Older 10/12-col layout: [SDO, RefNum, CompAndAddr, Date, Opp, Gist, Station, Status, Created, Updated, RefType?, ClosedDate?]
+        const [comp, addr] = splitComplainantAndAddress(r[2]);
+        return [
+          String(r[0] || ""),
+          String(r[10] || ""),
+          String(r[1] || ""),
+          comp,
+          addr,
+          String(r[3] || ""),
+          String(r[4] || ""),
+          String(r[5] || ""),
+          String(r[6] || ""),
+          String(r[7] || "Pending"),
+          String(r[8] || ""),
+          String(r[9] || ""),
+          String(r[11] || "")
+        ];
+      });
+
+      const batchData = [
+        { range: `${CASES_SHEET}!A1:M1`, values: [CASE_HEADERS] },
+        { range: `${HISTORY_SHEET}!A1:I1`, values: [HISTORY_HEADERS] }
+      ];
+      if (migratedRows.length > 0) {
+        batchData.push({
+          range: `${CASES_SHEET}!A2:M${migratedRows.length + 1}`,
+          values: migratedRows
+        });
+      }
+      await googleFetch(
+        `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(state.spreadsheetId)}/values:batchUpdate`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ valueInputOption: "RAW", data: batchData })
+        }
+      );
+    }
+  }
+
+  // ---------- Sheets Data Operations ----------
+
+  async function apiListCases() {
+    const data = await googleFetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(state.spreadsheetId)}/values/${encodeURIComponent(CASES_SHEET + "!A2:M")}`
+    );
+    const rows = data.values || [];
+    return rows
+      .map((r, idx) => ({
+        rowNumber: idx + 2,
+        sdo: Number(r[0]),
+        register_type: String(r[1] || ""),
+        register_number: String(r[2] || ""),
+        complainant: String(r[3] || ""),
+        address: String(r[4] || ""),
+        case_date: formatDisplayDate(r[5] || ""),
+        opponent: String(r[6] || ""),
+        gist_of_case: String(r[7] || ""),
+        police_station: String(r[8] || ""),
+        case_status: r[9] === "Closed" ? "Closed" : "Pending",
+        created_at: String(r[10] || ""),
+        updated_at: String(r[11] || ""),
+        closed_date: formatDisplayDate(r[12] || "")
+      }))
+      .filter((c) => !isNaN(c.sdo) && c.sdo > 0);
+  }
+
+  async function apiGetNextHistoryId() {
+    const data = await googleFetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(state.spreadsheetId)}/values/${encodeURIComponent(HISTORY_SHEET + "!A2:A")}`
+    );
+    const rows = data.values || [];
+    return rows.length + 1;
+  }
+
+  async function apiAddCase(record) {
+    const latestCases = await apiListCases();
+    const dup = latestCases.find(
+      (c) =>
+        norm(c.register_type) === norm(record.register_type) &&
+        norm(c.register_number) === norm(record.register_number) &&
+        norm(c.police_station) === norm(record.police_station)
+    );
+    if (dup) {
+      throw new Error(
+        `Duplicate record: Reference Type "${record.register_type || "(None)"}", Reference Number "${record.register_number}" already exists for Police Station "${record.police_station || "(Unspecified)"}".`
+      );
+    }
+
+    const nextSdo = latestCases.reduce((max, c) => Math.max(max, Number(c.sdo) || 0), 0) + 1;
+    const formattedDate = formatDisplayDate(record.case_date);
+    const formattedClosedDate = formatDisplayDate(record.closed_date);
+    const ts = nowTimestamp();
+
+    const newRow = [
+      String(nextSdo),
+      record.register_type,
+      record.register_number,
+      record.complainant,
+      record.address,
+      formattedDate,
+      record.opponent,
+      record.gist_of_case,
+      record.police_station,
+      record.case_status,
+      ts,
+      ts,
+      formattedClosedDate
+    ];
+
+    await googleFetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(state.spreadsheetId)}/values/${encodeURIComponent(CASES_SHEET + "!A:M")}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ values: [newRow] })
+      }
+    );
+
+    const historyId = await apiGetNextHistoryId();
+    const initialChanges = {
+      reference_type: { old: null, new: record.register_type },
+      reference_number: { old: null, new: record.register_number },
+      complainant: { old: null, new: record.complainant },
+      address: { old: null, new: record.address },
+      case_date: { old: null, new: formattedDate },
+      closed_date: { old: null, new: formattedClosedDate },
+      opponent: { old: null, new: record.opponent },
+      gist_of_case: { old: null, new: record.gist_of_case },
+      police_station: { old: null, new: record.police_station },
+      case_status: { old: null, new: record.case_status }
+    };
+
+    await googleFetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(state.spreadsheetId)}/values/${encodeURIComponent(HISTORY_SHEET + "!A:I")}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          values: [[
+            String(historyId),
+            String(nextSdo),
+            record.register_type,
+            record.register_number,
+            record.police_station,
+            "INSERT",
+            state.userLabel,
+            ts,
+            JSON.stringify(initialChanges)
+          ]]
+        })
+      }
+    );
+
+    return {
+      sdo: nextSdo,
+      register_type: record.register_type,
+      register_number: record.register_number,
+      complainant: record.complainant,
+      address: record.address,
+      case_date: formattedDate,
+      closed_date: formattedClosedDate,
+      opponent: record.opponent,
+      gist_of_case: record.gist_of_case,
+      police_station: record.police_station,
+      case_status: record.case_status,
+      created_at: ts,
+      updated_at: ts
+    };
+  }
+
+  async function apiUpdateCase(record) {
+    const latestCases = await apiListCases();
+    const target = latestCases.find((c) => Number(c.sdo) === Number(record.sdo));
+    if (!target) {
+      throw new Error(`Case SDO ${record.sdo} not found.`);
+    }
+
+    const dup = latestCases.find(
+      (c) =>
+        Number(c.sdo) !== Number(record.sdo) &&
+        norm(c.register_type) === norm(record.register_type) &&
+        norm(c.register_number) === norm(record.register_number) &&
+        norm(c.police_station) === norm(record.police_station)
+    );
+    if (dup) {
+      throw new Error(
+        `Duplicate record: Reference Type "${record.register_type || "(None)"}", Reference Number "${record.register_number}" already exists for Police Station "${record.police_station || "(Unspecified)"}".`
+      );
+    }
+
+    const formattedDate = formatDisplayDate(record.case_date);
+    const formattedClosedDate = formatDisplayDate(record.closed_date);
+    const ts = nowTimestamp();
+
+    const updated = {
+      sdo: target.sdo,
+      register_type: record.register_type,
+      register_number: record.register_number,
+      complainant: record.complainant,
+      address: record.address,
+      case_date: formattedDate,
+      closed_date: formattedClosedDate,
+      opponent: record.opponent,
+      gist_of_case: record.gist_of_case,
+      police_station: record.police_station,
+      case_status: record.case_status,
+      created_at: target.created_at || ts,
+      updated_at: ts
+    };
+
+    const diff = {};
+    [
+      ["register_type", "reference_type"],
+      ["register_number", "reference_number"],
+      ["complainant", "complainant"],
+      ["address", "address"],
+      ["case_date", "case_date"],
+      ["closed_date", "closed_date"],
+      ["opponent", "opponent"],
+      ["gist_of_case", "gist_of_case"],
+      ["police_station", "police_station"],
+      ["case_status", "case_status"]
+    ].forEach(([k, label]) => {
+      if (String(target[k] || "") !== String(updated[k] || "")) {
+        diff[label] = { old: target[k] || "", new: updated[k] || "" };
+      }
+    });
+
+    const rowRange = `${CASES_SHEET}!A${target.rowNumber}:M${target.rowNumber}`;
+    await googleFetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(state.spreadsheetId)}/values/${encodeURIComponent(rowRange)}?valueInputOption=RAW`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          values: [[
+            String(updated.sdo),
+            updated.register_type,
+            updated.register_number,
+            updated.complainant,
+            updated.address,
+            updated.case_date,
+            updated.opponent,
+            updated.gist_of_case,
+            updated.police_station,
+            updated.case_status,
+            updated.created_at,
+            updated.updated_at,
+            updated.closed_date
+          ]]
+        })
+      }
+    );
+
+    if (Object.keys(diff).length > 0) {
+      const historyId = await apiGetNextHistoryId();
+      await googleFetch(
+        `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(state.spreadsheetId)}/values/${encodeURIComponent(HISTORY_SHEET + "!A:I")}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            values: [[
+              String(historyId),
+              String(updated.sdo),
+              updated.register_type,
+              updated.register_number,
+              updated.police_station,
+              "UPDATE",
+              state.userLabel,
+              ts,
+              JSON.stringify(diff)
+            ]]
+          })
+        }
+      );
+    }
+
+    return updated;
+  }
+
+  async function apiGetHistory(sdo) {
+    const data = await googleFetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(state.spreadsheetId)}/values/${encodeURIComponent(HISTORY_SHEET + "!A2:I")}`
+    );
+    const rows = data.values || [];
+    const entries = [];
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      if (String(r[1] || "").trim() !== String(sdo).trim()) continue;
+      const isNewLayout = String(r[8] || "").trim().startsWith("{");
+      const rawChanges = isNewLayout ? r[8] : r[7];
+      let parsedChanges = {};
+      try {
+        parsedChanges = JSON.parse(rawChanges || "{}");
+      } catch (_) {
+        parsedChanges = { note: String(rawChanges || "") };
+      }
+      entries.push({
+        history_id: Number(r[0]),
+        sdo: Number(r[1]),
+        register_type: isNewLayout ? String(r[2] || "") : String(r[8] || ""),
+        register_number: isNewLayout ? String(r[3] || "") : String(r[2] || ""),
+        police_station: isNewLayout ? String(r[4] || "") : String(r[3] || ""),
+        action: isNewLayout ? String(r[5] || "") : String(r[4] || ""),
+        changed_by: isNewLayout ? String(r[6] || "") : String(r[5] || ""),
+        changed_at: isNewLayout ? String(r[7] || "") : String(r[6] || ""),
+        changes: parsedChanges
+      });
+    }
+    return entries.reverse();
+  }
+
+  // ---------- View State ----------
+
+  function showLoginView() {
+    loginView.classList.remove("hidden");
+    appView.classList.add("hidden");
+    userControls.classList.add("hidden");
+    loginError.classList.add("hidden");
+  }
+
+  function showAppView() {
+    loginView.classList.add("hidden");
+    appView.classList.remove("hidden");
+    userControls.classList.remove("hidden");
+    userBadge.textContent = state.userLabel;
+  }
+
   // ---------- Rendering ----------
 
   function populateStationFilter() {
@@ -786,9 +829,17 @@
   }
 
   function applyFilters() {
+    const qType = norm(state.refTypeFilter);
+    const qNum = norm(state.refNumberFilter);
+    const qComp = norm(state.complainantFilter);
+    const qDetails = norm(state.caseDetailsFilter);
     const useDateFilter = Boolean(state.fromDateFilter || state.toDateFilter);
 
     state.filteredCases = state.cases.filter((c) => {
+      if (qType && norm(c.register_type) !== qType) return false;
+      if (qNum && !norm(c.register_number).includes(qNum)) return false;
+      if (qComp && !norm(c.complainant).includes(qComp)) return false;
+      if (qDetails && !norm(c.gist_of_case).includes(qDetails)) return false;
       if (state.stationFilter && (c.police_station || "").trim() !== state.stationFilter) {
         return false;
       }
@@ -796,8 +847,7 @@
         return false;
       }
       if (useDateFilter) {
-        const rawDate = state.dateFieldFilter === "closed_date" ? c.closed_date : c.case_date;
-        const isoDate = toInputDate(rawDate);
+        const isoDate = toInputDate(c.case_date);
         if (!isoDate) return false;
         if (state.fromDateFilter && isoDate < state.fromDateFilter) return false;
         if (state.toDateFilter && isoDate > state.toDateFilter) return false;
@@ -838,7 +888,8 @@
       tr.appendChild(createEl("td", "", formatDisplayDate(rec.case_date)));
       tr.appendChild(createEl("td", "", rec.closed_date ? formatDisplayDate(rec.closed_date) : "-"));
       tr.appendChild(createEl("td", "", rec.police_station || "-"));
-      tr.appendChild(createEl("td", "wrap-cell", rec.complainant_and_address));
+      tr.appendChild(createEl("td", "wrap-cell", rec.complainant || "-"));
+      tr.appendChild(createEl("td", "wrap-cell", rec.address || "-"));
       tr.appendChild(createEl("td", "", rec.opponent || "-"));
       tr.appendChild(createEl("td", "wrap-cell", rec.gist_of_case || "-"));
 
@@ -871,7 +922,8 @@
       meta.appendChild(createEl("div", "", `Date: ${formatDisplayDate(rec.case_date)}`));
       if (rec.closed_date) meta.appendChild(createEl("div", "", `Closed Date: ${formatDisplayDate(rec.closed_date)}`));
       meta.appendChild(createEl("div", "", `Station: ${rec.police_station || "-"}`));
-      meta.appendChild(createEl("div", "", `Complainant: ${rec.complainant_and_address}`));
+      meta.appendChild(createEl("div", "", `Complainant: ${rec.complainant || "-"}`));
+      if (rec.address) meta.appendChild(createEl("div", "", `Address: ${rec.address}`));
       if (rec.opponent) meta.appendChild(createEl("div", "", `Opponent: ${rec.opponent}`));
       if (rec.gist_of_case) meta.appendChild(createEl("div", "", `Gist (Tamil): ${rec.gist_of_case}`));
       card.appendChild(meta);
@@ -891,80 +943,6 @@
     });
   }
 
-  function renderSearchResults(typeQuery, numberQuery) {
-    const qType = norm(typeQuery);
-    const qNum = norm(numberQuery);
-    searchResultsContainer.textContent = "";
-
-    if (!qType && !qNum) {
-      searchResultsContainer.classList.add("hidden");
-      clearSearchBtn.classList.add("hidden");
-      return;
-    }
-
-    clearSearchBtn.classList.remove("hidden");
-    searchResultsContainer.classList.remove("hidden");
-
-    const matches = state.cases.filter((c) => {
-      if (qType && norm(c.register_type) !== qType) return false;
-      if (qNum && !norm(c.register_number).includes(qNum)) return false;
-      return true;
-    });
-
-    if (matches.length === 0) {
-      searchResultsContainer.appendChild(
-        createEl("div", "hint", "No records found matching your search.")
-      );
-      return;
-    }
-
-    searchResultsContainer.appendChild(
-      createEl("div", "hint", `Found ${matches.length} matching record(s):`)
-    );
-
-    matches.forEach((rec) => {
-      const card = createEl("div", "detail-card");
-      const header = createEl("div", "detail-card-header");
-      header.appendChild(
-        createEl(
-          "strong",
-          "",
-          `SDO ${rec.sdo} — ${formatRegisterLabel(rec)} (${rec.police_station || "Unspecified Station"})`
-        )
-      );
-
-      const right = createEl("div", "row-actions");
-      right.appendChild(createStatusBadge(rec.case_status));
-      const editBtn = createEl("button", "btn btn-secondary btn-sm", "Edit");
-      editBtn.type = "button";
-      editBtn.addEventListener("click", () => openEditModal(rec));
-      right.appendChild(editBtn);
-      header.appendChild(right);
-      card.appendChild(header);
-
-      const grid = createEl("div", "detail-grid");
-      const fields = [
-        ["Reference Type", rec.register_type || "-"],
-        ["Reference Number", rec.register_number],
-        ["Date", formatDisplayDate(rec.case_date)],
-        ["Closed Date", rec.closed_date ? formatDisplayDate(rec.closed_date) : "-"],
-        ["Police Station", rec.police_station || "-"],
-        ["Opponent", rec.opponent || "-"],
-        ["Complainant and Address", rec.complainant_and_address],
-        ["Gist of Case (in Tamil)", rec.gist_of_case || "-"]
-      ];
-      fields.forEach(([label, val]) => {
-        const item = createEl("div", "detail-item");
-        item.appendChild(createEl("strong", "", label));
-        item.appendChild(createEl("span", "", val));
-        grid.appendChild(item);
-      });
-
-      card.appendChild(grid);
-      searchResultsContainer.appendChild(card);
-    });
-  }
-
   // ---------- Modals ----------
 
   function openEditModal(rec) {
@@ -981,7 +959,8 @@
     document.getElementById("edit-police-station").value = rec.police_station || "";
     document.getElementById("edit-opponent").value = rec.opponent || "";
     document.getElementById("edit-case-status").value = rec.case_status === "Closed" ? "Closed" : "Pending";
-    document.getElementById("edit-complainant").value = rec.complainant_and_address || "";
+    document.getElementById("edit-complainant").value = rec.complainant || "";
+    document.getElementById("edit-address").value = rec.address || "";
     document.getElementById("edit-gist").value = rec.gist_of_case || "";
 
     editModal.classList.remove("hidden");
@@ -1055,7 +1034,8 @@
       "SDO": r.sdo,
       "Reference Type": r.register_type || "",
       "Reference Number": r.register_number,
-      "Complainant and Address": r.complainant_and_address,
+      "Complainant": r.complainant || "",
+      "Address": r.address || "",
       "Date": formatDisplayDate(r.case_date),
       "Opponent": r.opponent || "",
       "Gist of Case (in Tamil)": r.gist_of_case || "",
@@ -1079,9 +1059,6 @@
       state.cases = list.sort((a, b) => Number(a.sdo) - Number(b.sdo));
       populateStationFilter();
       applyFilters();
-      if (state.lastSearchType || state.lastSearchNumber) {
-        renderSearchResults(state.lastSearchType, state.lastSearchNumber);
-      }
     } catch (err) {
       showGlobalAlert(err.message || "Unable to load case records.", "error");
     }
@@ -1206,7 +1183,8 @@
       register_number: document.getElementById("add-register-number").value.trim(),
       case_date: document.getElementById("add-case-date").value.trim(),
       closed_date: document.getElementById("add-closed-date").value.trim(),
-      complainant_and_address: document.getElementById("add-complainant").value.trim(),
+      complainant: document.getElementById("add-complainant").value.trim(),
+      address: document.getElementById("add-address").value.trim(),
       police_station: document.getElementById("add-police-station").value.trim(),
       opponent: document.getElementById("add-opponent").value.trim(),
       gist_of_case: document.getElementById("add-gist").value.trim(),
@@ -1243,7 +1221,8 @@
       register_number: document.getElementById("edit-register-number").value.trim(),
       case_date: document.getElementById("edit-case-date").value.trim(),
       closed_date: document.getElementById("edit-closed-date").value.trim(),
-      complainant_and_address: document.getElementById("edit-complainant").value.trim(),
+      complainant: document.getElementById("edit-complainant").value.trim(),
+      address: document.getElementById("edit-address").value.trim(),
       police_station: document.getElementById("edit-police-station").value.trim(),
       opponent: document.getElementById("edit-opponent").value.trim(),
       gist_of_case: document.getElementById("edit-gist").value.trim(),
@@ -1268,19 +1247,28 @@
     }
   });
 
-  searchForm.addEventListener("submit", (e) => {
-    e.preventDefault();
-    state.lastSearchType = searchTypeInput.value.trim();
-    state.lastSearchNumber = searchNumberInput.value.trim();
-    renderSearchResults(state.lastSearchType, state.lastSearchNumber);
+  filterRefType.addEventListener("input", () => {
+    state.refTypeFilter = filterRefType.value;
+    state.currentPage = 1;
+    applyFilters();
   });
 
-  clearSearchBtn.addEventListener("click", () => {
-    searchTypeInput.value = "";
-    searchNumberInput.value = "";
-    state.lastSearchType = "";
-    state.lastSearchNumber = "";
-    renderSearchResults("", "");
+  filterRefNumber.addEventListener("input", () => {
+    state.refNumberFilter = filterRefNumber.value;
+    state.currentPage = 1;
+    applyFilters();
+  });
+
+  filterComplainant.addEventListener("input", () => {
+    state.complainantFilter = filterComplainant.value;
+    state.currentPage = 1;
+    applyFilters();
+  });
+
+  filterCaseDetails.addEventListener("input", () => {
+    state.caseDetailsFilter = filterCaseDetails.value;
+    state.currentPage = 1;
+    applyFilters();
   });
 
   filterStation.addEventListener("change", () => {
@@ -1291,12 +1279,6 @@
 
   filterStatus.addEventListener("change", () => {
     state.statusFilter = filterStatus.value;
-    state.currentPage = 1;
-    applyFilters();
-  });
-
-  filterDateField.addEventListener("change", () => {
-    state.dateFieldFilter = filterDateField.value;
     state.currentPage = 1;
     applyFilters();
   });
@@ -1320,14 +1302,20 @@
   });
 
   resetFiltersBtn.addEventListener("click", () => {
+    state.refTypeFilter = "";
+    state.refNumberFilter = "";
+    state.complainantFilter = "";
+    state.caseDetailsFilter = "";
     state.stationFilter = "";
     state.statusFilter = "";
-    state.dateFieldFilter = "case_date";
     state.fromDateFilter = "";
     state.toDateFilter = "";
+    filterRefType.value = "";
+    filterRefNumber.value = "";
+    filterComplainant.value = "";
+    filterCaseDetails.value = "";
     filterStation.value = "";
     filterStatus.value = "";
-    filterDateField.value = "case_date";
     filterFromDate.value = "";
     filterToDate.value = "";
     state.currentPage = 1;
